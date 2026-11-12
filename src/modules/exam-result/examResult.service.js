@@ -5,6 +5,8 @@ import StudentEnrollment from "../student-enrollment/studentEnrollment.model.js"
 import Exam from "../exam/exam.model.js";
 import ApiError from "../../shared/ApiError.js";
 import { percentageToGrade, FAIL_GRADE } from "./grading.util.js";
+import Student from "../student/student.model.js";
+import { notifyExamResult } from "../notification/notification.triggers.js";
 
 /**
  * Generate Result — per spec's workflow, aggregates every ExamMark a
@@ -110,6 +112,10 @@ export const publishResults = async ({ examId }) => {
   const exam = await Exam.findOne({ _id: examId, isDeleted: false });
   if (!exam) throw ApiError.notFound("Exam not found.");
 
+  // Capture who is about to get a result BEFORE flipping DRAFT → PUBLISHED, so a re-publish
+  // doesn't re-notify students whose results were already published earlier.
+  const draftStudentIds = await ExamResult.find({ examId, status: "DRAFT" }).distinct("studentId");
+
   const result = await ExamResult.updateMany(
     { examId, status: "DRAFT" },
     { status: "PUBLISHED", publishedAt: new Date() }
@@ -117,6 +123,13 @@ export const publishResults = async ({ examId }) => {
 
   exam.status = "PUBLISHED";
   await exam.save();
+
+  // Automatic trigger (flow doc §13): Exam Result. One notification fanned out to every student
+  // whose result was just published; fired after the writes, never throws.
+  if (draftStudentIds.length > 0) {
+    const students = await Student.find({ _id: { $in: draftStudentIds } }).select("userId");
+    await notifyExamResult(students.map((s) => s.userId), { examName: exam.examName });
+  }
 
   return { published: result.modifiedCount };
 };

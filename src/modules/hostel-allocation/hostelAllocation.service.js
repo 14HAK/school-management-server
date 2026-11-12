@@ -7,6 +7,7 @@ import Student from "../student/student.model.js";
 import ApiError from "../../shared/ApiError.js";
 import { withTransaction } from "../../shared/withTransaction.js";
 import { getActiveAcademicYear } from "../academic-year/academicYear.service.js";
+import { notifyHostelAllocation } from "../notification/notification.triggers.js";
 
 const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -76,6 +77,15 @@ export const createAllocation = async ({ studentId, roomId, bedId, remarks }, al
     );
 
     return created;
+  });
+
+  // Automatic trigger (flow doc §13): Hostel Allocation. Fired after the allocation transaction
+  // commits; never throws, so a notification problem can't fail an allocation that succeeded.
+  await notifyHostelAllocation(student.userId, {
+    studentName: student.personalInfo.fullName,
+    hostelName: hostel.name,
+    roomNumber: room.roomNumber,
+    bedNumber: bed.bedNumber,
   });
 
   return getAllocationById(allocation._id);

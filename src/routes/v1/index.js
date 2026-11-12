@@ -56,6 +56,10 @@ import hostelAllocationRoutes from "../../modules/hostel-allocation/hostelAlloca
 import hostelFeeRoutes from "../../modules/hostel-fee/hostelFee.routes.js";
 import hostelVisitorRoutes from "../../modules/hostel-visitor/hostelVisitor.routes.js";
 import hostelSummaryRoutes from "../../modules/hostel-summary/hostelSummary.routes.js";
+import notificationTemplateRoutes from "../../modules/notification-template/notificationTemplate.routes.js";
+import notificationRoutes from "../../modules/notification/notification.routes.js";
+import notificationSummaryRoutes from "../../modules/notification-summary/notificationSummary.routes.js";
+import reportRoutes from "../../modules/report/report.routes.js";
 
 const router = Router();
 
@@ -115,6 +119,10 @@ router.use("/hostel-allocations", hostelAllocationRoutes);
 router.use("/hostel-fees", hostelFeeRoutes);
 router.use("/hostel-visitors", hostelVisitorRoutes);
 router.use("/hostel-summary", hostelSummaryRoutes);
+router.use("/notification-templates", notificationTemplateRoutes);
+router.use("/notifications", notificationRoutes);
+router.use("/notification-summary", notificationSummaryRoutes);
+router.use("/reports", reportRoutes);
 
 // Health check for the v1 API surface.
 // Remaining module routers will be

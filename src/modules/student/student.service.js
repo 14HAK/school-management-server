@@ -1,6 +1,7 @@
 import Student from "./student.model.js";
 import ApiError from "../../shared/ApiError.js";
 import { generateStudentId } from "../../utils/idGenerator.util.js";
+import { notifyAdmission } from "../notification/notification.triggers.js";
 import {
   createUserAccount,
   linkProfile,
@@ -39,6 +40,9 @@ export const createStudent = async ({ email, password, personalInfo, contactInfo
 
   // Fire-and-forget outside the transaction — email failure shouldn't roll back creation
   await triggerVerificationEmail(user);
+
+  // Automatic trigger (flow doc §13): Admission. Fired after commit; never throws.
+  await notifyAdmission(user._id, { studentName: student.personalInfo.fullName, studentId: student.studentId });
 
   return student;
 };

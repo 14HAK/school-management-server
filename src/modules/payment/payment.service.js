@@ -6,6 +6,8 @@ import StudentFee from "../student-fee/studentFee.model.js";
 import Invoice from "../invoice/invoice.model.js";
 import ApiError from "../../shared/ApiError.js";
 import { generateReceiptNumber } from "../../utils/idGenerator.util.js";
+import Student from "../student/student.model.js";
+import { notifyFeePayment } from "../notification/notification.triggers.js";
 
 const withTransaction = async (callback) => {
   const session = await mongoose.startSession();
@@ -35,7 +37,7 @@ export const createPayment = async ({ studentFeeId, paymentMethod, transactionId
     throw ApiError.badRequest(`Payment amount cannot exceed the due amount (${fee.dueAmount}).`);
   }
 
-  return withTransaction(async (session) => {
+  const result = await withTransaction(async (session) => {
     const [payment] = await Payment.create(
       [
         {
@@ -94,6 +96,19 @@ export const createPayment = async ({ studentFeeId, paymentMethod, transactionId
 
     return { ...payment.toObject(), receipt, updatedFee: fee };
   });
+
+  // Automatic trigger (flow doc §13): Fee Payment. Fired after commit; never throws, so a
+  // notification problem can't undo or fail a payment that already succeeded.
+  const student = await Student.findById(fee.studentId).select("userId personalInfo.fullName");
+  if (student) {
+    await notifyFeePayment(student.userId, {
+      studentName: student.personalInfo.fullName,
+      amount,
+      receiptNumber: result.receipt?.receiptNumber ?? "",
+    });
+  }
+
+  return result;
 };
 
 const populateAll = (query) =>

@@ -7,6 +7,7 @@ import Student from "../student/student.model.js";
 import ApiError from "../../shared/ApiError.js";
 import { withTransaction } from "../../shared/withTransaction.js";
 import { getActiveAcademicYear } from "../academic-year/academicYear.service.js";
+import { notifyTransportUpdate } from "../notification/notification.triggers.js";
 
 const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -61,6 +62,13 @@ export const createAssignment = async ({ studentId, routeId, stopId, remarks }, 
     );
 
     return created;
+  });
+
+  // Automatic trigger (flow doc §13): Transport Update. Fired after commit; never throws.
+  await notifyTransportUpdate([student.userId], {
+    studentName: student.personalInfo.fullName,
+    routeName: route.name,
+    update: `you have been assigned to ${route.name}, stop "${stop.name}"${stop.pickupTime ? ` (pickup ${stop.pickupTime})` : ""}.`,
   });
 
   return getAssignmentById(assignment._id);

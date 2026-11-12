@@ -52,6 +52,11 @@ import * as hostelFeeService from "../../modules/hostel-fee/hostelFee.service.js
 import * as hostelVisitorService from "../../modules/hostel-visitor/hostelVisitor.service.js";
 import Hostel from "../../modules/hostel/hostel.model.js";
 import HostelAllocation from "../../modules/hostel-allocation/hostelAllocation.model.js";
+import * as notificationService from "../../modules/notification/notification.service.js";
+import * as notificationTemplateService from "../../modules/notification-template/notificationTemplate.service.js";
+import Notification from "../../modules/notification/notification.model.js";
+import NotificationTemplate from "../../modules/notification-template/notificationTemplate.model.js";
+import NotificationDelivery from "../../modules/notification-delivery/notificationDelivery.model.js";
 import Vehicle from "../../modules/vehicle/vehicle.model.js";
 import TransportRoute from "../../modules/transport-route/transportRoute.model.js";
 import TransportAssignment from "../../modules/transport-assignment/transportAssignment.model.js";
@@ -60,7 +65,7 @@ dotenv.config();
 
 // ---------------------------------------------------------------------------
 // This script populates REALISTIC, LINKED sample data across every module
-// built so far (Phases 1-11), so the app is immediately explorable after a
+// built so far (Phases 1-12), so the app is immediately explorable after a
 // fresh install instead of being empty. It assumes the structural seeds
 // (roles, rooms, academic structure, periods, super admin) have already run
 // — run `yarn seed` first if you haven't.
@@ -735,6 +740,81 @@ const run = async () => {
   } else {
     logger.info("Hostel allocations already exist - skipping scripted allocation history.");
   }
+
+  // ---------------------------------------------------------------------------
+  // 12. NOTIFICATIONS — templates, hand-composed announcements, a draft, read tracking
+  // ---------------------------------------------------------------------------
+  // Note: the AUTOMATIC triggers (admission, fee payment, hostel allocation, transport update,
+  // ...) have already fired on their own while the sections above ran, because those services
+  // now call the notification engine. This section adds the hand-composed side on top.
+  let feeTemplate = await NotificationTemplate.findOne({ name: "Fee Due Reminder (demo)", isDeleted: false });
+  if (!feeTemplate) {
+    feeTemplate = await notificationTemplateService.createTemplate(
+      {
+        name: "Fee Due Reminder (demo)",
+        type: "FEE_DUE",
+        title: "Fee due reminder",
+        message: "Dear {{studentName}}, a fee of {{amount}} is due on {{dueDate}}. Please pay at the school office.",
+        defaultChannels: ["IN_APP", "EMAIL", "SMS"],
+      },
+      superAdmin._id
+    );
+  }
+
+  const manualCount = await Notification.countDocuments({ isSystemGenerated: false });
+  if (manualCount === 0) {
+    await notificationService.sendNotification(
+      {
+        title: "School closed this Friday",
+        message: "The school will remain closed this Friday for a public holiday. Classes resume on Sunday.",
+        type: "GENERAL",
+        priority: "HIGH",
+        channels: ["IN_APP", "EMAIL"],
+        audience: { type: "STUDENTS" },
+      },
+      superAdmin._id
+    );
+    await notificationService.sendNotification(
+      {
+        title: "Staff meeting on Thursday",
+        message: "There will be a staff meeting on Thursday at 2 PM in the main hall. Attendance is expected.",
+        type: "GENERAL",
+        priority: "NORMAL",
+        channels: ["IN_APP"],
+        audience: { type: "TEACHERS" },
+      },
+      superAdmin._id
+    );
+    await notificationService.sendFromTemplate(
+      feeTemplate._id,
+      { audience: { type: "STUDENTS" }, tokens: { studentName: "Student", amount: "BDT 1,500", dueDate: "the 10th" } },
+      superAdmin._id
+    );
+    await notificationService.createDraft(
+      {
+        title: "Parent-teacher meeting (draft)",
+        message: "Draft: parent-teacher meetings will be held next month. Dates to be confirmed.",
+        type: "GENERAL",
+        priority: "LOW",
+        channels: ["IN_APP", "EMAIL"],
+        audience: { type: "GUARDIANS" },
+      },
+      superAdmin._id
+    );
+
+    // Mixed read status: one student has read their notifications, the rest are still unread —
+    // so the unread badge and the "mark all as read" flow have something to show.
+    if (enrolledStudents.c6.length > 0) {
+      const readerId = enrolledStudents.c6[0].student.userId;
+      await notificationService.markAllAsRead(readerId);
+    }
+    logger.info("Ensured demo notifications: 2 announcements, 1 template-based, 1 draft; one student's inbox marked read.");
+  } else {
+    logger.info("Hand-composed notifications already exist - skipping.");
+  }
+  const totalNotifications = await Notification.countDocuments();
+  const totalDeliveries = await NotificationDelivery.countDocuments();
+  logger.info(`Notification center now holds ${totalNotifications} notification(s) and ${totalDeliveries} delivery record(s) (automatic + hand-composed).`);
 
   // ---------------------------------------------------------------------------
   logger.info("\n✅ Demo data seeding complete.");

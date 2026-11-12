@@ -78,3 +78,7 @@ import "../modules/hostel-bed/hostelBed.model.js";
 import "../modules/hostel-allocation/hostelAllocation.model.js";
 import "../modules/hostel-fee/hostelFee.model.js";
 import "../modules/hostel-visitor/hostelVisitor.model.js";
+import "../modules/notification-template/notificationTemplate.model.js";
+import "../modules/notification/notification.model.js";
+import "../modules/notification-delivery/notificationDelivery.model.js";
+import "../modules/report/generatedReport.model.js";

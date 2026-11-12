@@ -18,7 +18,7 @@ const collect = (stack, prefix = "") => {
   }
   return out;
 };
-const routes = collect(router.stack).filter((r) => /book|author|publisher|library|driver|vehicle|transport|hostel/.test(r));
+const routes = collect(router.stack).filter((r) => /book|author|publisher|library|driver|vehicle|transport|hostel|notification|report/.test(r));
 console.log(routes.join("\n"));
 
 // ordering check: static routes must come before /:id
@@ -34,4 +34,5 @@ order("/book-issues", ["/my", "/overdue", "/borrowers/search", "/borrowers/:user
 order("/book-copies", ["/barcode/:barcode"]);
 order("/transport-assignments", ["/my"]);
 order("/hostel-allocations", ["/my"]);
+order("/notifications", ["/my"]);
 process.exit(0);

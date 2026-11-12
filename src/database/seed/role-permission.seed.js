@@ -126,6 +126,14 @@ const ROLE_PERMISSION_KEYS = {
   SPORT_OFFICER: ["student:read", "student:list", "report:read"],
 };
 
+// Every account can receive notifications, so every role may read its OWN inbox
+// (GET /notifications/my). The service layer scopes that to the caller's userId — this key does
+// not let anyone read other people's notifications; managing/listing all of them needs
+// notification:list, which stays limited to Admin/Super Admin.
+for (const keys of Object.values(ROLE_PERMISSION_KEYS)) {
+  if (Array.isArray(keys) && !keys.includes("notification:read")) keys.push("notification:read");
+}
+
 const ROLE_LABELS = {
   SUPER_ADMIN: "Super Admin",
   ADMIN: "Admin",

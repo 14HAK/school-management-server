@@ -13,6 +13,7 @@ import {
 import { generateOtp, hashOtp, getOtpExpiry } from "../../utils/otp.util.js";
 import jwtConfig from "../../config/jwt.js";
 import logger from "../../config/logger.js";
+import { notifyPasswordReset, notifyAccountVerification } from "../notification/notification.triggers.js";
 
 const msFromExpiry = (expiry) => {
   // supports "7d", "15m" etc. Falls back to 7 days.
@@ -32,10 +33,16 @@ const logActivity = (userId, action, req, metadata = {}) =>
     metadata,
   }).catch((err) => logger.error(`Failed to write activity log: ${err.message}`));
 
+/**
+ * Phase 12: the Phase 1 stub that only logged the OTP now goes through the Notification engine
+ * (EMAIL channel, delivery log, OTP redacted in the stored copy). Signature unchanged, so the
+ * three call sites below are untouched. Never throws — the triggers swallow their own failures.
+ */
 const sendOtpEmail = async (email, otp, purpose) => {
-  // Email transport (nodemailer/SMTP) is wired in a later phase (Communication module).
-  // For Phase 1, we log the OTP so the flow is testable end-to-end without SMTP configured.
-  logger.info(`[OTP EMAIL - STUB] To: ${email} | Purpose: ${purpose} | OTP: ${otp}`);
+  const user = await User.findOne({ email: email.toLowerCase(), isDeleted: false }).select("_id");
+  if (!user) return;
+  if (purpose === "PASSWORD_RESET") await notifyPasswordReset(user._id, { otp });
+  else await notifyAccountVerification(user._id, { otp });
 };
 
 /** POST /auth/register — self-registration (defaults to STUDENT-less "pending" account) */

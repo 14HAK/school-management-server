@@ -1116,8 +1116,225 @@ Hostel pages, compiled, typed, and statically generated with zero errors.
 
 ---
 
-## Next Up — Phase 12: Notification
+## Phase 12: Communication (Notification) — Complete
 
-Per `BACKEND-WORKING-FLOW.md` §13 (the Notification Flow section) — re-read it first before
-starting. The relevant spec doc was not available in this environment either; expect the same
-interpret-and-flag approach used for Library, Transport and Hostel.
+No Notification spec doc was available, same as Library/Transport/Hostel. Built from
+`BACKEND-WORKING-FLOW.md` §13 (Create Notification → optional Template → Audience → send via
+IN_APP/EMAIL/SMS/PUSH → per-receiver Delivery Log → Read Status; plus 11 automatic triggers).
+**The codebase's own Phase 1 comment pointed here:** `sendOtpEmail` in `auth.service.js` said
+"Email transport … is wired in a later phase (Communication module)". This phase replaces that
+stub. **Re-read against the real spec once available** — interpretations are listed below.
+
+### Backend — 4 modules, 14 routes (60 models total)
+
+- **NotificationTemplate**: reusable title/message with `{{token}}` placeholders, a `type`
+  (the 11 trigger types + `GENERAL`) and default channels. Soft-deleted.
+- **Notification**: stores the **resolved** text, not a reference to the template — a later
+  template edit never changes what was already sent (same snapshot principle as BookIssue).
+  Audience types: `STUDENTS` (optionally narrowed by class/section via the active-year
+  enrollments), `TEACHERS`, `STAFF`, `GUARDIANS`, `ADMINS` (accounts with no domain profile, the
+  convention documented on `User.profileType`), `CUSTOM` (explicit user ids). Can be saved as a
+  **draft** and sent later *(addition beyond the flow doc's linear diagram)*.
+- **NotificationDelivery** ("Delivery Log per receiver"): one row per **(recipient, channel)**, so
+  each channel's success/failure is tracked independently. `readAt` drives read tracking for the
+  IN_APP inbox; marking read is idempotent.
+- **Send engine** (`notification.service.js`): the Notification + every delivery row are created
+  in **one transaction**; the external sends run **after commit**, so a slow/failing email can
+  never roll back the notification or its other channels. Failures are recorded per row
+  (`FAILED` + `errorMessage`), e.g. an SMS to someone with no phone on file.
+- **Security detail:** one-time codes are **redacted in the stored copy** (`maskTokens`) — the
+  outbound email carries the real OTP, but the database keeps `••••••`, so codes never sit in
+  plaintext in `notifications`. Covered by a test.
+- **NotificationSummary**: computed on read (sent today/total, drafts, automatic count, delivery
+  totals by channel, failures).
+
+**Automatic triggers — 7 of 11 wired.** Every trigger exists in `notification.triggers.js` with a
+built-in default (so they work with no templates configured; an ACTIVE template of the matching
+type overrides the wording/channels). Every trigger **never throws** and runs **after** the
+triggering action commits — a notification problem cannot undo a fee payment or an admission.
+
+| Trigger | Status | Hook |
+|---|---|---|
+| Password Reset | wired | `auth.service` (replaces the Phase 1 stub) |
+| Account Verification | wired | `auth.service` |
+| Admission | wired | `createStudent` |
+| Fee Payment | wired | `createPayment` |
+| Exam Result | wired | `publishResults` (one fan-out to students whose result just flipped DRAFT→PUBLISHED; a re-publish doesn't re-notify) |
+| Hostel Allocation | wired | `createAllocation` |
+| Transport Update | wired | `createAssignment` *(interpretation: "update" = being put on a route)* |
+| **Fee Due** | **not wired** | date-based — needs the scheduled-job infrastructure of Phase 16 |
+| **Book Due Reminder** | **not wired** | same — Phase 16 cron |
+| **Attendance Alert** | **not wired** | the spec gives no threshold (1 absence? 3 consecutive?); inventing one felt wrong — needs a rule decision |
+| **Exam Schedule** | **not wired** | no single natural event: schedules are created per subject, so hooking creation would send one message per subject |
+
+The four unwired triggers are ready (`notifyFeeDue`, `notifyBookDueReminder`,
+`notifyAttendanceAlert`, `notifyExamSchedule`) — they only need a caller.
+
+- **Interpretation, please confirm:** automatic notifications go to the **student's own
+  account**. Guardian details are embedded on `Student` and Guardians aren't linked to students by
+  account, so "notify the guardian of a fee payment" isn't possible yet. The `GUARDIANS` audience
+  works for manual sends to guardian accounts.
+- **Channels:** EMAIL/SMS/PUSH have **no real provider** (no SMTP/Twilio/FCM credentials in this
+  environment). Each adapter (`utils/notificationChannels.util.js`) logs and reports success, so
+  delivery rows, failure tracking and read tracking are all real; swapping in a real provider
+  means editing only those three functions. **This is the biggest gap before production.**
+- **RBAC change — re-run `yarn seed:roles` on existing databases:** every account can receive
+  notifications, but only Staff and Guardian held `notification:read`, which would have hidden the
+  inbox from students and teachers. The seed now grants `notification:read` to **every** role. It
+  only opens the caller's **own** inbox (scoped in the service); listing/managing all
+  notifications still needs `notification:list` (Admin/Super Admin). Without re-seeding, existing
+  non-admin roles get a 403 on `/notifications/my` (the header bell then simply shows no badge).
+- **Demo seed:** adds a template, two hand-composed announcements, one template-based send, one
+  draft and a mixed read/unread inbox. The automatic notifications also appear on their own,
+  because the seed creates students/allocations/assignments/payments through the real services.
+
+**Verified:** `node --test` — 36 tests pass (9 new): every Zod schema, `{{token}}` rendering
+(including `0` not being treated as missing), OTP masking, that all 11 flow-doc triggers have a
+valid default, that OTP triggers are EMAIL-only and carry `{{otp}}`, and that bulk triggers don't
+use per-recipient tokens. All 14 routes register, `/notifications/my` is declared before `/:id`,
+and the full app loads with the new imports into auth/student/payment/exam-result/hostel/transport
+(no circular-import errors). **Not yet verified:** a live run against real MongoDB (no `mongod`
+here). Run `yarn seed:roles && yarn seed:demo` locally — that exercises the fan-out transaction,
+the OTP flow and every wired trigger for real.
+
+### Frontend — 4 pages + live bell, TanStack Query throughout
+
+- **Header bell is now real**: shows a live unread badge (polls once a minute — the app has no
+  websocket layer — and silently shows no badge if the call fails rather than retrying).
+- `/notifications` — the inbox every user has: All/Unread tabs, click to mark read, "Mark all as
+  read", priority shown as text (not colour alone), unread shown by dot + bold + screen-reader text.
+- `/notifications/compose` — template picker, channels, class/section-narrowable audience, **a
+  confirmation dialog before sending** (a sent notification can't be recalled), save-as-draft.
+  One-time-code types are not offered for hand-composed messages.
+- `/notifications/manage` — the log (filter by type/status/title) with a KPI strip and a detail
+  dialog showing per-channel delivery results, read count, and "Send now" for drafts.
+- `/notifications/templates` — create/edit/delete; a **Send dialog that detects the `{{tokens}}`**
+  in a template and asks for their values; a warning on OTP-type templates.
+- New shared `AudiencePicker` (used by Compose and the template Send dialog).
+- Nav: "Notifications" is now the universal inbox (`notification:read`); *Send Notification*,
+  *Notification Log*, *Notification Templates* are flat manager items.
+- Added the missing `SENT`/`FAILED`/`DRAFT` badge colours (they were falling back to neutral).
+
+**Verified:** `tsc --noEmit` clean, `eslint` clean, full `next build` succeeded — 61 routes
+including the 4 new pages.
+
+---
+
+## Phase 13: Reports — Complete
+
+No Reports spec doc was available, same as the previous phases. Built from
+`BACKEND-WORKING-FLOW.md` §14: *Select Report Template → Apply Filters → Generate → Preview →
+Export (PDF / Excel / CSV / Print) → Download (may have an expiry)*, with two rules: **reports
+always read from historical data and never mutate source records**, and **sensitive reports respect
+the same RBAC permissions as their underlying module**. **Re-read against the real spec once
+available.**
+
+### Backend — 1 module, 5 routes, 10 report templates (61 models total)
+
+- **Templates live in code, not the database** (`report/definitions/`). Each one is a reviewed
+  query, so an admin can't author an arbitrary query against sensitive collections. Adding a
+  report = adding one entry. The client only ever receives title/description/module/filter
+  metadata — never the runner, schema or permission key (tested).
+- **Generate once, snapshot, then Preview and Export read the snapshot.** `GeneratedReport`
+  stores the result, so the numbers you previewed are exactly the numbers you download even if
+  the source data changes in between. It doubles as an audit record (who, what, filters, when).
+- **"Download (may have an expiry)"**: 24-hour TTL (`REPORT_TTL_HOURS`). A Mongo TTL index deletes
+  expired snapshots, and the service **also** checks `expiresAt` itself (returns **410 Gone**),
+  because the TTL sweep only runs about once a minute and an expired file must not be
+  downloadable in that gap.
+- **RBAC — two checks, both required:** the general `report:read` **and** the template's
+  underlying module permission (e.g. Fee Collection needs `finance:list`). The catalog endpoint
+  only lists reports the caller may run. Access to a stored snapshot additionally requires being
+  its **owner** (or Super Admin) and **re-checks the permission at open/export time**, so revoking
+  a permission also cuts off already-generated snapshots.
+- **Who can run what, with today's seed** (derived from `role-permission.seed.js`):
+
+| Role | Reports available |
+|---|---|
+| Super Admin, Admin | all 10 |
+| Principal, Vice Principal | Student List, Student Attendance, Exam Results |
+| Accountant | Financial Summary, Fee Collection, Outstanding Fees, Expenses |
+| Sport Officer | Student List |
+| Librarian, Teacher, others | none — they lack `report:read` |
+
+  **Decision for you:** a Librarian can't run *Overdue Library Books* (and nobody but Admin can
+  run the Library/Transport/Hostel reports) because no operational role holds `report:read`. I did
+  **not** change role grants — that's a permissions decision — but granting `report:read` to
+  `LIBRARIAN` would be a one-line seed change that exposes only the library report (the module
+  check still applies).
+- **The 10 reports:** Financial Summary, Fee Collection, Outstanding Fees, Expenses (Finance);
+  Student List, Student Attendance, Exam Results (Academics); Overdue Library Books, Transport
+  Roster, Hostel Occupancy (Operations).
+- **Correctness details worth knowing:**
+  - Payments/expenses/transactions can be `REVERSED`; reports filter on `COMPLETED`/`RECORDED`
+    so a reversed entry is never counted as collected or spent (no reversal flow exists yet — the
+    status is schema-only — but the reports are already correct for when it does).
+  - Money totals come from a **separate aggregate over all matching records**, not summed from the
+    returned rows — so the headline number stays right even when the row list is cut at the cap.
+  - Exam Results include **only `PUBLISHED`** results; a draft result can't leak through a report.
+  - Attendance: `% = (Present + Late + ½·Half-day) ÷ working days` (all marked days except
+    Holiday; Leave and Absent count as not attended; DRAFT registers excluded). The formula is
+    printed **in the report itself**, since it's a judgment call someone will want to see.
+  - Library overdue reads the **snapshot** on each issue (borrower/book), so history stays correct
+    if a person or book is later renamed or removed.
+  - Row cap **5,000**; beyond it the report is cut and flagged `truncated` with a "narrow your
+    filters" prompt in the preview and every export.
+- **Exports:** CSV (UTF-8 BOM so Excel opens Unicode correctly), Excel (`exceljs`: real date
+  cells, number formats, frozen header, summary block), PDF (`pdfkit`: repeating header row, page
+  numbers, auto landscape for wide tables, truncation notice). New dependencies: `exceljs`,
+  `pdfkit`.
+- **Security — spreadsheet formula injection:** a student named `=HYPERLINK("http://evil","x")`
+  would become a *live formula* in a downloaded Excel/CSV. Every string cell is neutralised with a
+  leading `'` (real numbers untouched). Tested in CSV and in a re-opened `.xlsx`.
+- **KNOWN LIMITATION — PDF is Latin-only.** The built-in PDF fonts can't draw Bengali, so
+  non-Latin characters appear as `?` (deliberately — visibly "unsupported" instead of garbled).
+  **Excel and CSV keep full Unicode** and are the right choice for Bengali names. Fixing PDF means
+  bundling a Unicode font (e.g. Noto Sans Bengali) and verifying complex-script shaping — a real
+  follow-up for a Bangladeshi school, flagged rather than half-done.
+- CSV carries data rows only (no summary block) to stay machine-readable.
+- Print is browser-side (no server work).
+
+**Verified:** 59 tests pass (23 new). Beyond schema/RBAC/export tests, **all 10 report runners
+were executed against stubbed models** to assert every row matches its column count (a mismatch
+would silently corrupt every export), the exact queries issued (reversed/draft excluded, `status`
+filters, no `undefined` in any Mongo query, ObjectIds cast in aggregate `$match`), and the
+attendance/pass-rate/fine arithmetic. A **static test scans every report definition for write
+operations** (`create`, `save`, `update*`, `delete*`, `$out`, `$merge`, …) and fails if any appear —
+the "reports never mutate" rule is enforced, not just promised. Exports were also rendered and
+the PDF page visually inspected. **Not yet verified:** a run against real MongoDB (none in this
+sandbox) — run `yarn seed:demo` then generate each report; the 410-expiry path is unexercised
+for the same reason.
+
+### Frontend — 3 pages, metadata-driven
+
+- `/reports` — catalog grouped by module (only what you may run) plus **Recent reports** with
+  their "available until" time.
+- `/reports/new/[key]` — **the filter form is generated from the server's template metadata**
+  (date / select / class / section / exam / route / hostel), so a new backend report needs no new
+  UI. Section depends on the chosen class; server field errors map back onto the fields.
+- `/reports/view/[id]` — summary cards, paged table, expiry notice, truncation warning, **PDF /
+  Excel / CSV** download, and **Print**.
+- **Downloads go through a new `apiClient.download`** (cookie auth with the same silent
+  refresh-and-retry as every other call) — a plain link would 401 after the 15-minute access
+  token, and server errors (e.g. the 410 "expired" message) are shown as messages, not saved as
+  corrupt files.
+- **Print fetches the whole report first** (the on-screen table is paged, so printing it as-is
+  would print one page), renders a print-only block, then opens the print dialog. `AppShell`
+  (`h-screen overflow-hidden`, which clips printouts to one screen) and the sidebar/header/
+  breadcrumbs now have `print:` variants; the generated CSS was inspected to confirm the print
+  rule wins over the sidebar's `md:flex`.
+- **Timezone trap avoided:** report dates are plain `YYYY-MM-DD` days; formatting them in the
+  browser's local timezone would show the *previous day* west of UTC, so they're formatted in UTC.
+- Nav: the Reports entry was gated on `report:list`, but the backend (and Sport Officer's grant)
+  use `report:read` — fixed so the link shows for everyone who can actually use it.
+
+**Verified:** `tsc` clean, `eslint` clean, full `next build` — 62 routes including the 3 new pages.
+
+---
+
+## Next Up — Phase 14: Settings
+
+Per `BACKEND-WORKING-FLOW.md` §15 (the Settings Flow section) — re-read it first. Settings are
+Super-Admin-only by design: the RBAC seed gives `ADMIN` no `settings:*` keys, and Phase 9's
+Library settings (`PATCH /library-settings`, gated on `settings:update`) already follow that rule.
+The Library settings singleton is the model to generalise.

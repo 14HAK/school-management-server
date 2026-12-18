@@ -9,31 +9,39 @@ const logFormat = printf(({ level, message, timestamp: ts, stack }) => {
   return `${ts} [${level}]: ${stack || message}`;
 });
 
-const consoleTransport = new winston.transports.Console({
-  format: combine(
-    colorize(),
-    timestamp(),
-    errors({ stack: true }),
-    logFormat
-  ),
-});
+const isVercel = process.env.VERCEL === "1";
 
-const transports = serverConfig.isProduction
-  ? [ consoleTransport ]
-  : [
-    consoleTransport,
+const transports = [
+  new winston.transports.Console({
+    format: combine(
+      colorize(),
+      timestamp(),
+      errors({ stack: true }),
+      logFormat
+    ),
+  }),
+];
+
+// File logging only in local development
+if (!isVercel && !serverConfig.isProduction) {
+  transports.push(
     new winston.transports.File({
       filename: "logs/error.log",
       level: "error",
     }),
     new winston.transports.File({
       filename: "logs/combined.log",
-    }),
-  ];
+    })
+  );
+}
 
 const logger = winston.createLogger({
   level: serverConfig.isProduction ? "info" : "debug",
-  format: combine(timestamp(), errors({ stack: true }), logFormat),
+  format: combine(
+    timestamp(),
+    errors({ stack: true }),
+    logFormat
+  ),
   transports,
 });
 
